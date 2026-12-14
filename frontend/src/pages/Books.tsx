@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import BookCard from '../components/BookCard.jsx';
-import Loader from '../components/Loader.jsx';
-import Message from '../components/Message.jsx';
-import { useAuth } from '../context/AuthContext.jsx';
+import BookCard from '../components/BookCard.js';
+import Loader from '../components/Loader.js';
+import Message from '../components/Message.js';
+import { useAuth } from '../context/AuthContext.js';
 import { getAuthors, getCategories } from '../services/catalog.js';
 import { createBook, getBooks } from '../services/books.js';
 import { getErrorMessage } from '../utils/error.js';
