@@ -1,81 +1,167 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import type { ChangeEvent, FormEvent } from 'react';
 
-import BookCard from '../components/BookCard.js';
-import Loader from '../components/Loader.js';
-import Message from '../components/Message.js';
-import { useAuth } from '../context/AuthContext.js';
-import { getAuthors, getCategories } from '../services/catalog.js';
-import { createBook, getBooks } from '../services/books.js';
-import { getErrorMessage } from '../utils/error.js';
+import BookCard from '../components/BookCard';
+import Loader from '../components/Loader';
+import Message from '../components/Message';
+import { useAuth } from '../context/AuthContext';
+import { getAuthors, getCategories, getGenres } from '../services/catalog';
+import { createBook, getBooks } from '../services/books';
+import { getErrorMessage } from '../utils/error';
+
+interface Author {
+  id: number;
+  full_name: string;
+}
+
+interface Category {
+  id: number;
+  name: string;
+}
+
+interface Genre {
+  id: number;
+  name: string;
+}
+
+interface Book {
+  id: number;
+  title: string;
+  pub_year: number;
+  author_id: number;
+  description?: string | null;
+}
+
+interface Filters {
+  search: string;
+  title: string;
+  author_id: string;
+  category_id: string;
+  genre_id: string;
+  pub_year: string;
+  pub_year_from: string;
+  pub_year_to: string;
+  sort_by: string;
+  sort_order: string;
+}
+
+interface AddBookFormProps {
+  authors: Author[];
+  onCreated: () => void;
+}
 
 const PAGE_SIZE = 12;
+
+const DEFAULT_FILTERS: Filters = {
+  search: '',
+  title: '',
+  author_id: '',
+  category_id: '',
+  genre_id: '',
+  pub_year: '',
+  pub_year_from: '',
+  pub_year_to: '',
+  sort_by: 'id',
+  sort_order: 'asc',
+};
 
 function Books() {
   const { isAuthenticated } = useAuth();
 
-  const [books, setBooks] = useState([]);
-  const [authors, setAuthors] = useState([]);
-  const [categories, setCategories] = useState([]);
+  const [books, setBooks] = useState<Book[]>([]);
+  const [authors, setAuthors] = useState<Author[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [genres, setGenres] = useState<Genre[] | null>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // Фильтры.
-  const [search, setSearch] = useState('');
-  const [authorId, setAuthorId] = useState('');
-  const [categoryId, setCategoryId] = useState('');
+  const [filters, setFilters] = useState<Filters>({ ...DEFAULT_FILTERS });
+  const [appliedFilters, setAppliedFilters] = useState<Filters>({ ...DEFAULT_FILTERS });
   const [page, setPage] = useState(0);
+  const [refreshVersion, setRefreshVersion] = useState(0);
 
   const authorsById = useMemo(() => {
-    const map = {};
+    const map: Record<number, string> = {};
     authors.forEach((author) => {
       map[author.id] = author.full_name;
     });
     return map;
   }, [authors]);
 
-  const loadBooks = useCallback(async () => {
+  useEffect(() => {
+    let active = true;
     setLoading(true);
     setError('');
-    try {
-      const params = {
-        limit: PAGE_SIZE,
-        offset: page * PAGE_SIZE,
-      };
-      if (search.trim()) params.search = search.trim();
-      if (authorId) params.author_id = Number(authorId);
-      if (categoryId) params.category_id = Number(categoryId);
-      const data = await getBooks(params);
-      setBooks(data);
-    } catch (err) {
-      setError(getErrorMessage(err, 'Не удалось загрузить книги'));
-    } finally {
-      setLoading(false);
-    }
-  }, [search, authorId, categoryId, page]);
 
-  useEffect(() => {
-    loadBooks();
-  }, [loadBooks]);
+    const params: Record<string, string | number> = {
+      limit: PAGE_SIZE,
+      offset: page * PAGE_SIZE,
+    };
+    Object.entries(appliedFilters).forEach(([key, value]) => {
+      if (value !== '') params[key] = value;
+    });
+
+    getBooks(params)
+      .then((data) => {
+        if (active) setBooks(data);
+      })
+      .catch((err) => {
+        if (active) setError(getErrorMessage(err, 'Не удалось загрузить книги'));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [appliedFilters, page, refreshVersion]);
 
   useEffect(() => {
     getAuthors({ limit: 100 })
       .then(setAuthors)
       .catch(() => setAuthors([]));
+
     getCategories()
       .then(setCategories)
       .catch(() => setCategories([]));
+
+    getGenres()
+      .then(setGenres)
+      .catch(() => setGenres(null));
   }, []);
 
-  const handleFilterSubmit = (event) => {
+  const handleFilterChange = (
+    event: ChangeEvent<HTMLInputElement | HTMLSelectElement>
+  ) => {
+    const { name, value } = event.target;
+    setFilters((prev) => ({
+      ...prev,
+      [name]: value,
+    }));
+  };
+
+  const handleFilterSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+
+    const { pub_year_from, pub_year_to } = filters;
+
+    if (
+      pub_year_from !== '' &&
+      pub_year_to !== '' &&
+      Number(pub_year_from) > Number(pub_year_to)
+    ) {
+      setError('Начальный год не может быть больше конечного');
+      return;
+    }
+
     setPage(0);
-    loadBooks();
+    setAppliedFilters({ ...filters });
   };
 
   const resetFilters = () => {
-    setSearch('');
-    setAuthorId('');
-    setCategoryId('');
+    setFilters({ ...DEFAULT_FILTERS });
+    setAppliedFilters({ ...DEFAULT_FILTERS });
     setPage(0);
   };
 
@@ -88,16 +174,23 @@ function Books() {
       <form className="filters card" onSubmit={handleFilterSubmit}>
         <input
           className="filters__search"
-          placeholder="Поиск по названию..."
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          name="search"
+          placeholder="Поиск по названию или описанию..."
+          value={filters.search}
+          onChange={handleFilterChange}
         />
+
+        <input
+          name="title"
+          placeholder="Точное название"
+          value={filters.title}
+          onChange={handleFilterChange}
+        />
+
         <select
-          value={authorId}
-          onChange={(event) => {
-            setAuthorId(event.target.value);
-            setPage(0);
-          }}
+          name="author_id"
+          value={filters.author_id}
+          onChange={handleFilterChange}
         >
           <option value="">Все авторы</option>
           {authors.map((author) => (
@@ -106,12 +199,11 @@ function Books() {
             </option>
           ))}
         </select>
+
         <select
-          value={categoryId}
-          onChange={(event) => {
-            setCategoryId(event.target.value);
-            setPage(0);
-          }}
+          name="category_id"
+          value={filters.category_id}
+          onChange={handleFilterChange}
         >
           <option value="">Все категории</option>
           {categories.map((category) => (
@@ -120,9 +212,81 @@ function Books() {
             </option>
           ))}
         </select>
+
+        <select
+          name="genre_id"
+          aria-label="Жанр"
+          aria-describedby={genres === null ? 'genre-error' : undefined}
+          disabled={genres === null}
+          value={filters.genre_id}
+          onChange={handleFilterChange}
+        >
+          <option value="">Все жанры</option>
+          {genres?.map((genre) => (
+            <option key={genre.id} value={genre.id}>
+              {genre.name}
+            </option>
+          ))}
+        </select>
+
+        {genres === null && (
+          <span id="genre-error" role="alert">
+            Не удалось загрузить жанры.
+          </span>
+        )}
+
+        <input
+          type="number"
+          name="pub_year"
+          placeholder="Точный год"
+          aria-label="Точный год издания"
+          value={filters.pub_year}
+          onChange={handleFilterChange}
+        />
+
+        <input
+          type="number"
+          name="pub_year_from"
+          placeholder="Год от"
+          aria-label="Начальный год издания"
+          value={filters.pub_year_from}
+          onChange={handleFilterChange}
+        />
+
+        <input
+          type="number"
+          name="pub_year_to"
+          placeholder="Год до"
+          aria-label="Конечный год издания"
+          value={filters.pub_year_to}
+          onChange={handleFilterChange}
+        />
+
+        <select
+          name="sort_by"
+          aria-label="Поле сортировки"
+          value={filters.sort_by}
+          onChange={handleFilterChange}
+        >
+          <option value="id">По ID</option>
+          <option value="title">По названию</option>
+          <option value="pub_year">По году издания</option>
+        </select>
+
+        <select
+          name="sort_order"
+          aria-label="Порядок сортировки"
+          value={filters.sort_order}
+          onChange={handleFilterChange}
+        >
+          <option value="asc">По возрастанию</option>
+          <option value="desc">По убыванию</option>
+        </select>
+
         <button type="submit" className="btn btn--primary">
           Найти
         </button>
+
         <button type="button" className="btn btn--ghost" onClick={resetFilters}>
           Сбросить
         </button>
@@ -131,7 +295,10 @@ function Books() {
       <Message type="error">{error}</Message>
 
       {isAuthenticated && (
-        <AddBookForm authors={authors} onCreated={loadBooks} />
+        <AddBookForm
+          authors={authors}
+          onCreated={() => setRefreshVersion((version) => version + 1)}
+        />
       )}
 
       {loading ? (
@@ -173,7 +340,7 @@ function Books() {
   );
 }
 
-function AddBookForm({ authors, onCreated }) {
+function AddBookForm({ authors, onCreated }: AddBookFormProps) {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({
     title: '',
@@ -185,12 +352,14 @@ function AddBookForm({ authors, onCreated }) {
   const [success, setSuccess] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const handleChange = (event) => {
+  const handleChange = (
+    event: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>
+  ) => {
     const { name, value } = event.target;
     setForm((prev) => ({ ...prev, [name]: value }));
   };
 
-  const handleSubmit = async (event) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError('');
     setSuccess('');
@@ -271,11 +440,7 @@ function AddBookForm({ authors, onCreated }) {
               onChange={handleChange}
             />
           </label>
-          <button
-            type="submit"
-            className="btn btn--primary"
-            disabled={saving}
-          >
+          <button type="submit" className="btn btn--primary" disabled={saving}>
             {saving ? 'Сохранение...' : 'Сохранить'}
           </button>
         </form>
